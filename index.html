@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sistema de Controle de Parcelas</title>
+  <style>
+    :root{--bg:#f6f7fb;--card:#ffffff;--accent:#0b74de;--muted:#6b7280}
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;background:var(--bg);color:#0f172a}
+    .app{max-width:980px;margin:16px auto;padding:12px}
+    header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+    .brand{font-weight:700;font-size:18px}
+    .card{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 6px 18px rgba(12,18,36,0.06);margin-top:12px}
+    label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+    input[type=text],input[type=number],input[type=date],select{width:100%;padding:10px;border-radius:8px;border:1px solid #e6e9f2;font-size:14px}
+    .grid{display:grid;gap:10px}
+    .grid.cols-2{grid-template-columns:1fr 1fr}
+    .controls{display:flex;gap:8px;flex-wrap:wrap}
+    button{background:var(--accent);color:white;border:0;padding:10px 12px;border-radius:8px;cursor:pointer}
+    .btn-ghost{background:transparent;color:var(--accent);border:1px solid rgba(11,116,222,0.12)}
+    .installments{margin-top:12px}
+    .installment{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:10px;border:1px solid #eef2ff;margin-bottom:8px}
+    .installment .left{min-width:64px;font-weight:700}
+    .small{font-size:12px;color:var(--muted)}
+    .file-preview img{max-width:64px;max-height:48px;border-radius:6px}
+    .meta{display:flex;gap:8px;flex-direction:column;flex:1}
+    .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .row > *{flex:1}
+    @media(max-width:640px){.grid.cols-2{grid-template-columns:1fr}
+      .installment{flex-direction:column;align-items:stretch}
+      header{flex-direction:column;align-items:flex-start}
+    }
+    .note{font-size:13px;color:var(--muted);margin-top:6px}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">Controle de Parcelas</div>
+      <div class="note">Sistema responsivo para celular — dados salvos no navegador (localStorage).</div>
+    </header>
+
+    <div class="card">
+      <div>
+        <label>Título da dívida</label>
+        <input id="tituloDivida" type="text" placeholder="ex: Financiamento do carro" />
+      </div>
+      <div class="grid cols-2" style="margin-top:8px">
+        <div>
+          <label>Valor total da dívida (R$)</label>
+          <input id="totalDebt" type="number" min="0" step="0.01" placeholder="ex: 40000" />
+        </div>
+        <div>
+          <label>Entrada (R$)</label>
+          <input id="entrada" type="number" min="0" step="0.01" placeholder="ex: 10000" />
+        </div>
+      </div>
+
+      <div class="grid cols-2" style="margin-top:8px">
+        <div>
+          <label>Data da entrada</label>
+          <input id="entradaDate" type="date" />
+        </div>
+        <div>
+          <label>Comprovante da entrada</label>
+          <input id="entradaFile" type="file" multiple />
+          <div id="entradaFileList" class="small"></div>
+        </div>
+      </div>
+
+      <div class="grid cols-2" style="margin-top:8px">
+        <div>
+          <label>Número de parcelas (restante)</label>
+          <input id="parcelasCount" type="number" min="1" step="1" value="1" />
+        </div>
+        <div>
+          <label>Data do 1º vencimento (opcional)</label>
+          <input id="firstDue" type="date" />
+        </div>
+      </div>
+
+      <div class="grid cols-2" style="margin-top:8px">
+        <div>
+          <label>Intervalo entre parcelas (meses)</label>
+          <select id="intervalo">
+            <option value="1">1 mês</option>
+            <option value="0">Sem datas automáticas</option>
+            <option value="3">3 meses</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="margin-top:10px" class="controls">
+        <button id="generateBtn">Gerar parcelas</button>
+        <button id="saveBtn" class="btn-ghost">Salvar</button>
+        <button id="exportBtn" class="btn-ghost">Exportar JSON</button>
+        <label style="display:inline-flex;align-items:center;gap:8px" class="btn-ghost">
+          Importar
+          <input id="importFile" type="file" accept="application/json" style="display:none" />
+        </label>
+        <button id="resetBtn" class="btn-ghost">Limpar tudo</button>
+      </div>
+
+      <div class="note">Ao anexar comprovantes, os arquivos serão convertidos em dados salvos no navegador. Arquivos grandes podem ocupar muito espaço.</div>
+    </div>
+
+    <div id="installmentsArea" class="installments"></div>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    function addMonths(dateStr, months){if(!dateStr) return null; const d=new Date(dateStr); d.setMonth(d.getMonth()+months); return d.toISOString().slice(0,10);}
+
+    let state = {titulo:'',total:0,entrada:0,entradaDate:'',entradaFiles:[],count:0,interval:1,firstDue:'',installments:[]}
+    function saveState(){localStorage.setItem('parcelas_state',JSON.stringify(state))}
+    function loadState(){const s=localStorage.getItem('parcelas_state');if(s) state=JSON.parse(s);renderAll()}
+
+    function gerarParcelas(){
+      const total=parseFloat($('totalDebt').value||0);
+      const entrada=parseFloat($('entrada').value||0);
+      const entradaDate=$('entradaDate').value||'';
+      const titulo=$('tituloDivida').value||'';
+      const count=parseInt($('parcelasCount').value||1);
+      const firstDue=$('firstDue').value||'';
+      const interval=parseInt($('intervalo').value,10);
+      const restante=Math.max(0,+(total-entrada).toFixed(2));
+      const base=Math.floor((restante/count)*100)/100;
+      const installments=[]; let acc=0;
+      for(let i=0;i<count;i++){let val=base;acc+=base;installments.push({index:i+1,amount:0,due:null,paid:false,paymentDate:'',paymentAmount:'',attachments:[]})}
+      const remainder=+(restante-acc).toFixed(2);
+      for(let i=0;i<count;i++){installments[i].amount=+(base+(i===count-1?remainder:0)).toFixed(2)}
+      if(firstDue&&interval>0){for(let i=0;i<count;i++){installments[i].due=addMonths(firstDue,i*interval)}}
+      state={titulo,total,entrada,entradaDate,entradaFiles:state.entradaFiles||[],count,interval,firstDue,installments};
+      saveState();renderAll();
+    }
+
+    function renderAll(){
+      $('tituloDivida').value=state.titulo||'';
+      $('totalDebt').value=state.total||'';
+      $('entrada').value=state.entrada||'';
+      $('entradaDate').value=state.entradaDate||'';
+      $('parcelasCount').value=state.count||1;
+      $('firstDue').value=state.firstDue||'';
+      $('intervalo').value=state.interval||1;
+
+      const entradaList=$('entradaFileList');
+      entradaList.innerHTML='';
+      (state.entradaFiles||[]).forEach((f)=>{
+        const div=document.createElement('div');
+        const link=document.createElement('a'); link.href=f.data; link.download=f.name; link.textContent=f.name;
+        div.appendChild(link); entradaList.appendChild(div);
+      });
+
+      const area=$('installmentsArea'); area.innerHTML='';
+      if(!state.installments||state.installments.length===0) return;
+      state.installments.forEach((it,idx)=>{
+        const div=document.createElement('div'); div.className='installment card';
+        const left=document.createElement('div'); left.className='left'; left.innerHTML=`#${it.index}`;
+        const meta=document.createElement('div'); meta.className='meta';
+        const row1=document.createElement('div'); row1.className='row';
+        const amt=document.createElement('div'); amt.innerHTML=`<div class='small'>Valor</div><input type='number' step='0.01' value='${it.amount}' data-idx='${idx}' data-field='amount' />`;
+        const due=document.createElement('div'); due.innerHTML=`<div class='small'>Vencimento</div><input type='date' value='${it.due||''}' data-idx='${idx}' data-field='due' />`;
+        row1.appendChild(amt); row1.appendChild(due);
+        const row2=document.createElement('div'); row2.className='row';
+        const paid=document.createElement('div'); paid.innerHTML=`<div class='small'>Pago?</div><label style='display:flex;gap:8px;align-items:center'><input type='checkbox' ${it.paid?'checked':''} data-idx='${idx}' data-field='paid' /><span class='small'>Marcar como pago</span></label>`;
+        const payDate=document.createElement('div'); payDate.innerHTML=`<div class='small'>Data pagamento</div><input type='date' value='${it.paymentDate||''}' data-idx='${idx}' data-field='paymentDate' />`;
+        row2.appendChild(paid); row2.appendChild(payDate);
+        const row3=document.createElement('div'); row3.className='row';
+        const payAmt=document.createElement('div'); payAmt.innerHTML=`<div class='small'>Valor pago (R$)</div><input type='number' step='0.01' value='${it.paymentAmount||''}' data-idx='${idx}' data-field='paymentAmount' />`;
+        const attach=document.createElement('div'); attach.innerHTML=`<div class='small'>Anexos</div><input type='file' data-idx='${idx}' data-field='attach' multiple /><div class='file-list small'></div>`;
+        row3.appendChild(payAmt); row3.appendChild(attach);
+        meta.appendChild(row1); meta.appendChild(row2); meta.appendChild(row3);
+        div.appendChild(left); div.appendChild(meta); area.appendChild(div);
+        const fileInput=div.querySelector("input[data-field='attach']");
+        const fileListDiv=div.querySelector('.file-list');
+        function refreshFileList(){fileListDiv.innerHTML='';(it.attachments||[]).forEach((f)=>{const item=document.createElement('div');const link=document.createElement('a');link.href=f.data;link.download=f.name;link.textContent=f.name;item.appendChild(link);fileListDiv.appendChild(item);})}
+        refreshFileList();
+        div.querySelectorAll('input[data-field]').forEach(inp=>{inp.addEventListener('change',(e)=>{const idx=+inp.dataset.idx;const field=inp.dataset.field;if(field==='paid') state.installments[idx].paid=inp.checked;else if(field==='amount') state.installments[idx].amount=parseFloat(inp.value||0);else state.installments[idx][field]=inp.value;saveState();});});
+        fileInput.addEventListener('change',async(e)=>{const files=Array.from(e.target.files||[]);for(const f of files){const data=await toDataURL(f);state.installments[idx].attachments.push({name:f.name,type:f.type,data})}saveState();renderAll();});
+      });
+    }
+
+    function toDataURL(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej('erro');r.readAsDataURL(file);})}
+
+    $('entradaFile').addEventListener('change',async(e)=>{const files=Array.from(e.target.files||[]);for(const f of files){const data=await toDataURL(f);state.entradaFiles.push({name:f.name,type:f.type,data})}saveState();renderAll();});
+
+    $('generateBtn').addEventListener('click',gerarParcelas);
+    $('saveBtn').addEventListener('click',()=>{state.titulo=$('tituloDivida').value;saveState();alert('Salvo localmente.');});
+    $('resetBtn').addEventListener('click',()=>{if(confirm('Limpar todos os dados?')){localStorage.removeItem('parcelas_state');state={titulo:'',total:0,entrada:0,entradaDate:'',entradaFiles:[],count:0,interval:1,firstDue:'',installments:[]};renderAll();}});
+    $('exportBtn').addEventListener('click',()=>{const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='parcelas_export.json';a.click();URL.revokeObjectURL(url)});
+    $('importFile').addEventListener('change',(e)=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const obj=JSON.parse(r.result);state=obj;saveState();renderAll();alert('Importado com sucesso')}catch(err){alert('Arquivo inválido')}};r.readAsText(f)});
+
+    loadState();
+  </script>
+</body>
+</html>
